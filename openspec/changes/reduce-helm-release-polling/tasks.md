@@ -1,0 +1,45 @@
+## 1. Poll manager 发现间隔(`image-poll-watcher` → Workload Discovery Interval)
+
+- [ ] 1.1 `trigger/poll/manager.go`:新增导出常量 `DefaultScanInterval = time.Minute`(注释说明它只控制 provider 重新枚举的频率，已在轮询的镜像按各自 schedule 运行);把 `scanTick int` 及其过时注释("defaults to 60 seconds")换成 `scanInterval time.Duration`(注释如实描述);`NewPollManager` 改为 `NewPollManager(providers provider.Providers, watcher Watcher, scanInterval time.Duration) *DefaultManager`(design.md D2);`Start` 中 ticker 改为 `time.NewTicker(s.scanInterval)`,"polling trigger configured" 日志加 `scan_interval` 字段。不删 `mu` 字段，不改 `scan`。验证:`go build ./trigger/poll/...` 通过。
+- [ ] 1.2 `trigger/poll/manager_test.go:83`、`:154` 的 `NewPollManager(providers, watcher)` 改为传 `DefaultScanInterval`。验证：两个测试照常通过(它们直接调用 `scan`)。
+- [ ] 1.3 在 `trigger/poll/manager_test.go` 新增 `Start` 的节奏测试：用一个以 `sync/atomic` 计数 `Watch` 调用次数的假 `Watcher` 和 `provider.New([]provider.Provider{&fakeProvider{}})`:
+  - 间隔 `20*time.Millisecond`,在 goroutine 中 `Start(ctx)`,2 秒内轮询等待计数达到 3,然后 `cancel()` 并确认 `Start` 返回。
+  - 间隔 `time.Hour`,`Start` 后 200 毫秒内计数恰为 1(首次扫描立即执行，之后不再扫描),然后 `cancel()`。
+  验证:`go test -race ./trigger/poll/...` 通过。
+- [ ] 1.4 `cmd/keel/main.go`:在 `EnvTriggerPoll` 旁新增常量 `EnvPollScanInterval = "POLL_SCAN_INTERVAL"`;新增 `func pollScanInterval(value string) (time.Duration, error)`:空串返回 `poll.DefaultScanInterval`;否则 `time.ParseDuration`,解析失败或结果 `<= 0` 时返回包含 `POLL_SCAN_INTERVAL` 与原值的错误。在 `setupTriggers` 的 poll 启动段**块内**、创建 watcher 之前调用 `pollScanInterval(os.Getenv(EnvPollScanInterval))`,出错时 `log.WithError(err).Fatal(...)`;把结果传给 `NewPollManager`。不改 `if os.Getenv(EnvTriggerPoll) ...` 条件行(属于 `fix-poll-disable-switch`)。验证:`go build ./cmd/keel` 通过。
+- [ ] 1.5 新增或扩展 `cmd/keel/main_test.go`(`package main`;若 `fix-poll-disable-switch` 已创建该文件则在其中追加),表驱动测试 `pollScanInterval`:`""` → `time.Minute`;`"30s"` → `30*time.Second`;`"2m"` → `2*time.Minute`;`"soon"`、`"30"`(缺单位)、`"0s"`、`"-1m"` → 返回错误且错误信息包含 `POLL_SCAN_INTERVAL`。验证:`go test ./cmd/keel/...` 通过。
+- [ ] 1.6 E2E:`tests/helpers.go` `KeelCmd.Start` 的 `c.Env` 初值(当前只有 `"DEBUG=true"`)加入 `"POLL_SCAN_INTERVAL=2s"`(design.md D8,上游 `48c53468`)。验证:`go test -c -o /dev/null ./tests/` 编译通过,`grep -n POLL_SCAN_INTERVAL tests/helpers.go` 有一处(不以 `go vet ./tests/` 为条件：它在基线上已因 fixture 的未加字段名结构体字面量失败)。不运行、也不修复轮询 E2E 用例(它们因 legacy policy 值而失败，见 design.md D8)。
+- [ ] 1.7 文档:
+  - `docs/agents/policies.md:66` Discovery 一条改为：启动时以及之后每个 `POLL_SCAN_INTERVAL`(默认 1 m)manager 向 provider 取 tracked image 并把 `keel.sh/trigger: poll` 的交给 watcher;之后新建的 workload 最多等一个间隔才开始轮询。
+  - `docs/agents/configuration.md` → Triggers and providers 表格，在 `POLL_DEFAULTSCHEDULE` 行后新增 `POLL_SCAN_INTERVAL` | `1m` | poll manager 重新向 provider 读取 tracked image 的间隔(Go duration,> 0);新 workload 在一个间隔内开始轮询;启用 poll 时无效值导致启动失败;chart 中通过 `extraEnv` 设置。
+  - `docs/agents/known-issues.md` → Behavior → "Stale comments":只删除 "the poll manager comment says a 60 s scan (code: 3 s, `trigger/poll/manager.go`); " 这一项，保留 `types/types.go` 与 `main.go`/`DEBUG` 两项。
+  验证:`grep -rn "3 s\|60 s" docs/agents/policies.md docs/agents/known-issues.md` 不再出现关于 poll manager 扫描间隔的描述;`grep -n POLL_SCAN_INTERVAL docs/agents/configuration.md` 有一行。
+
+## 2. Helm 3 release 列举(`image-update-pipeline` → Helm 3 Release Listing / Listing Failure Is Not Fatal)
+
+- [ ] 2.1 `provider/helm3/implementer.go`:按 design.md D3 新增包内 `releaseQuerier` 接口(只含 `Query(map[string]string) ([]*release.Release, error)`)、`currentReleaseStatuses`(与上游相同的顺序:`StatusUnknown`、`StatusDeployed`、`StatusUninstalled`、`StatusFailed`、`StatusUninstalling`、`StatusPendingInstall`、`StatusPendingUpgrade`、`StatusPendingRollback`)与 `listCurrentReleases(storage releaseQuerier) ([]*release.Release, error)`:逐个状态 `Query({"owner": "helm", "status": s.String()})`;`errors.Is(err, driver.ErrReleaseNotFound)` 跳过，其他错误直接返回;以 `Namespace + "\x00" + Name` 为键，候选版本 `>` 已有版本时覆盖;跳过 `nil`;最后只保留 `Info != nil` 且状态为 `deployed` / `failed` 的修订，按 Name、再按 Namespace 排序返回。验证:`go build ./provider/helm3/...` 通过。
+- [ ] 2.2 `ListReleases` 改为:`actionConfig := i.generateConfig("")`;`actionConfig.KubeClient.IsReachable()` 出错或 `listCurrentReleases(actionConfig.Releases)` 出错时 `log.WithFields(log.Fields{"error": err}).Error("helm3: failed to list releases")` 并 `return nil, err`;不再 `Fatal`,不再使用 `action.NewList`。`UpdateReleaseFromChart` 与 `generateConfig` 不改(design.md Non-Goals)。验证:`grep -n "Fatal" provider/helm3/implementer.go` 只剩 `UpdateReleaseFromChart` 中的一处;`go vet ./provider/helm3/...` 通过。
+- [ ] 2.3 在 `provider/helm3/implementer_test.go` 新增基于假 `releaseQuerier`(记录每次查询的标签;按 `status` 返回预置 release,无匹配返回 `driver.ErrReleaseNotFound`)的测试，保留现有被跳过的 `TestImplementerList` 不变:
+  - 查询恰好 8 次、顺序与 `currentReleaseStatuses` 一致，每次 `owner == "helm"`,没有任何一次 `status == "superseded"`。
+  - 结果集合与排序：同名不同 namespace 都返回;最新为 `failed` 的返回 failed 修订;最新为 `pending-upgrade` 的不返回;最新为 `uninstalled` 的不返回。
+  - 所有状态都返回 `driver.ErrReleaseNotFound` → 空结果、`nil` 错误。
+  - 某状态返回其他错误 → `errors.Is(err, expected)`,结果为 `nil`。
+  验证:`go test ./provider/helm3/...` 通过。
+- [ ] 2.4 在同一文件新增与 Helm 自身 list 动作的等价测试(design.md D4):用 `driver.NewMemory()` 在命名空间 `a`、`b` 中 `Create` 以下修订(每个 release 需非 nil 的 `Info` 与 `Chart.Metadata`):`a/app` 1 superseded + 2 deployed;`b/app` 1 deployed;`a/upg` 1 superseded + 2 deployed + 3 pending-upgrade;`a/fail` 1 deployed + 2 failed;`b/gone` 1 superseded + 2 uninstalled;`a/new` 1 pending-install;`b/bye` 1 deployed + 2 uninstalling。全部创建后调用 `mem.SetNamespace("")`(`Memory.Create` 会把命名空间设为最后一次创建的命名空间)。构造 `cfg := &action.Configuration{Releases: storage.Init(mem), KubeClient: &kubefake.PrintingKubeClient{Out: io.Discard}}`,比较 `action.NewList(cfg).Run()` 与 `listCurrentReleases(cfg.Releases)` 的 `namespace/name@version` 排序后集合完全相同(预期 `a/app@2`、`a/fail@2`、`b/app@1`)。验证:`go test ./provider/helm3/...` 通过;依赖升级(`upgrade-go-and-dependencies`)合入后该测试仍须通过。
+- [ ] 2.5 文档:
+  - `docs/agents/architecture.md:74` Helm 3 段补一句：release 通过 Helm 存储标签按状态查询(跳过 `superseded`),每个 release 取最新修订、仅 `deployed` / `failed` 时保留(存储不被并发修改时与 `helm list` 默认结果相同);Helm action 配置初始化成功之后的列举失败记 error 日志并返回错误，不退出进程(`generateConfig` 的初始化失败仍致命)。
+  - `docs/agents/development.md:27` 的 "`provider/helm3/implementer_test.go` is always skipped" 改为只有其中的 `TestImplementerList` 总是跳过(需要真实集群)。
+  - `docs/agents/known-issues.md` → Behavior → "Helm failures stop Keel.":只删除其中描述列举失败的部分("when listing releases fails and "),保留 `UpdateReleaseFromChart` 的 `log.Fatal` 以及其他变更(如 `chart-enable-helm3-provider` 3.5)已补充的内容。
+  验证：前两处文字与实现一致;`git grep -n 'listing releases' docs/agents/known-issues.md` 无输出，`git grep -n 'Helm failures stop Keel' docs/agents/known-issues.md` 仍有一行。
+
+## 3. 整体验证
+
+- [ ] 3.1 `gofmt -l cmd/keel trigger/poll provider/helm3 tests` 无输出;`go vet ./cmd/keel/... ./trigger/poll/... ./provider/helm3/...` 通过(这三个包在基线上 vet 干净);`go test -c -o /dev/null ./tests/` 编译通过。
+- [ ] 3.2 `make test` 通过(`registry/`、`registry/docker/` 中访问 Docker Hub / Quay 的测试离线会失败，需联网运行或在提交说明中写明)。
+- [ ] 3.3 集群内验证(kind,`scripts/start-local-cluster.sh` 创建的 `keel-dev`)。准备:`WORK=$(mktemp -d)`;之后每次都以 `XDG_DATA_HOME=$WORK HELM3_PROVIDER=true go run ./cmd/keel --no-incluster 2>&1 | tee -a $WORK/keel.log` 本地运行 Keel;测试资源都放在命名空间 `keel-scan-test`。Helm release 与各 Deployment 使用**互不相同**的仓库，避免一个仓库已有的 poll job(它每次运行都会重新读取全部 tracked image)替发现扫描完成工作:
+  - A. Helm 列举：用 `helm create` 生成的 chart 在 `keel-scan-test` 安装 release `scan-rel`,values 设 `image.repository=registry.k8s.io/pause`、`image.tag=3.8`、`keel.policy: "semver:~3"`、`keel.trigger: poll`、`keel.pollSchedule: "@every 30s"`(必须显式设置，见 design.md Non-Goals 中的 `keel.pollSchedule` 默认值问题)、`keel.images` 指向 `image.repository` / `image.tag`;再 `helm upgrade --reuse-values` 两次制造 superseded 历史。以默认间隔启动 Keel → 日志出现 `scan_interval=1m0s`;`scan-rel` 被升级到最新 3.x tag(`helm history -n keel-scan-test scan-rel` 出现 Keel 发起的新 revision)。
+  - B. 默认发现间隔：Keel 启动 10 秒以上后，创建 Deployment `nginx-a`(`docker.io/library/nginx:1.25.0`,`keel.sh/policy: "semver:~1.25"`、`keel.sh/trigger: poll`、`keel.sh/pollSchedule: "@every 10s"`;集群中没有其他被跟踪的 nginx 资源)→ `index.docker.io/library/nginx` 的 "new watch repository tags job added" 日志出现在创建之后的下一个整分钟扫描点(Keel 启动时刻 + k×60 s),而不是创建后 3 秒内;随后 `nginx-a` 被更新到最新 1.25.x。
+  - C. 自定义间隔与无效值：停止 Keel,删除 `nginx-a`;以 `POLL_SCAN_INTERVAL=5s` 启动 → 日志出现 `scan_interval=5s`;创建同样配置的 Deployment `nginx-b` → 约 5 秒内出现 nginx 仓库的 job 添加日志并被更新。另以 `POLL_SCAN_INTERVAL=soon` 和 `POLL_SCAN_INTERVAL=0s` 分别启动 → Keel 立即退出，错误信息含 `POLL_SCAN_INTERVAL`。
+  - D. 列举失败不终止进程：以 `POLL_SCAN_INTERVAL=5s` 运行 Keel(`nginx-b` 仍在),`docker stop keel-dev-control-plane`(停止而非 `pause`:`pause` 会让请求挂起而不是失败)→ 扫描日志出现 `helm3: failed to list releases`,随后出现 `registry.k8s.io/pause` 的 "image no longer tracked, removing watcher"(Helm-only 仓库按 design.md D5 被暂时移除),nginx 的 watcher 不受影响;进程不退出,`curl -s localhost:9300/healthz` 仍有响应。`docker start keel-dev-control-plane` 并等 `kubectl get --raw /readyz` 成功后，之后的扫描不再报列举错误，并重新出现 `registry.k8s.io/pause` 的 "new watch repository tags job added"(Info 级日志)。
+  - E. 清理(无论前面哪一步失败都执行，按此顺序):若 `keel-dev-control-plane` 处于停止状态先 `docker start` 并等 API server 就绪;停止 Keel;`helm uninstall -n keel-scan-test scan-rel`;`kubectl delete namespace keel-scan-test`;`rm -rf "$WORK"`。
+  记录观察结果;无法访问集群时在提交说明中写明未做集群验证。
