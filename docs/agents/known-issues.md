@@ -1,6 +1,6 @@
 # Known issues and drift
 
-Verified against commit `9070252f` (2026-10-22). Each entry is a place where the code, the specs, or the docs disagree, or where the code doesn't do what its own comments or configuration say. Fix behavior through an OpenSpec change, and remove the entry here in the same commit.
+Verified against commit `9070252f` (2026-10-22). Each entry is a place where the code, the specs, or the docs disagree, or where the code doesn't do what its own comments or configuration say; "Tests and tooling" lists checks that don't pass on the current tree. Fix behavior through an OpenSpec change (tests and tooling can be fixed directly), and remove the entry here in the same commit.
 
 ## Behavior
 
@@ -14,6 +14,12 @@ Verified against commit `9070252f` (2026-10-22). Each entry is a place where the
 - **Credentials helper order.** Helpers are tried in map order; the `secrets` helper returns empty, non-nil credentials when the image's secrets don't match the registry, which ends the search before aws/gcr are tried (`secrets/secrets.go`, `extension/credentialshelper/credentialshelper.go`).
 - **One sender failure stops the rest.** `notification.Send` returns as soon as one sender exhausts its retries (`extension/notification/notification.go`).
 - **Chart default installs no Helm provider.** `helmProvider.version` defaults to `"v2"` but the template only sets `HELM3_PROVIDER` for `"v3"`; `tillerNamespace` / `tillerAddress` are unused Helm 2 leftovers (`chart/keel/values.yaml`, `chart/keel/templates/deployment.yaml`).
+- **Helm `keel.pollSchedule` default never applies.** `provider/helm3/helm3.go` sets `cfg.PollSchedule` to the default on a local copy, but `getImages` (`provider/helm3/common.go`) parses the `keel:` block again and passes the empty schedule on; the poll watcher rejects an empty schedule (`trigger/poll/watcher.go` `watch`). A release with `trigger: poll` and no `pollSchedule` doesn't get a poll job of its own; it is only polled when another resource with a valid schedule watches the same repository. This contradicts `docs/agents/policies.md`, which documents `@every 1m` as the default.
+- **Helm failures stop Keel.** `provider/helm3/implementer.go` calls `log.Fatal` when listing releases fails and when `UpdateReleaseFromChart` fails, so one failing release (or missing RBAC) exits the whole process.
+- **Deleted resources can stay in the cache.** `Translator.OnDelete` (`internal/k8s/translator.go`) passes the object straight to `NewGenericResource`; a `cache.DeletedFinalStateUnknown` tombstone fails to convert, so the resource is never removed from the cache.
+- **`keel.sh/monitorContainers` precedence differs by caller.** `getMonitorContainersFromMeta` returns the first match from its first map argument, but callers pass `(annotations, labels)` (`provider/kubernetes/kubernetes.go` `TrackedImages`, `provider/kubernetes/updates.go` `checkForUpdate`) or `(labels, annotations)` (`provider/kubernetes/kubernetes.go` `updateDeployments`, `pkg/http/resources_endpoint.go`). When a label and an annotation set different regexes, tracking, updating and the API disagree on which containers are managed.
+- **Audit writes ignore commit errors.** `CreateAuditLog` (`pkg/store/sql/audit.go`) doesn't check `tx.Commit()`, and the SQLite connection sets no `busy_timeout` (`pkg/store/sql/sql.go` `connect`), so a `SQLITE_BUSY` commit failure is reported as success.
+- **Spec scenario contradicts SemVer.** `openspec/specs/provider-update-decision/spec.md` "Webhook event outside semver range is rejected" says `semver:^1.25` rejects `1.26.0`; Masterminds `^1.25` means `>=1.25.0 <2.0.0` and accepts it (`internal/policy/semver.go`).
 - **Stale comments:** the poll manager comment says a 60 s scan (code: 3 s, `trigger/poll/manager.go`); `types/types.go` says the default schedule is `@every 10m` (code: `@every 1m`); `main.go` says `DEBUG` accepts "1 or anything else" (code: only `true`).
 
 ## Security
@@ -34,6 +40,11 @@ Verified against commit `9070252f` (2026-10-22). Each entry is a place where the
 - `readme.md`: says the Helm provider is enabled by default; lists only four webhook registries (there are eight routes); development section mentions Go 1.12, dep, gcc/mingw and `build.ps1`; Terraform example uses a nonexistent chart version and the upstream image.
 - `chart/keel/README.md`: Helm 2 commands, `gcr.pubsub.enabled` (the key is `gcr.pubSub.enabled`), no `discord.*`, `notificationLevel` or `helmProvider.version`, and polling described as digest-based.
 - `deployment/README.md` refers to a generator script that doesn't exist.
+
+## Tests and tooling
+
+- The polling E2E tests (`tests/acceptance_polling_test.go`) use the policies `major` and `patch`, which the policy parser rejects, so they can't pass.
+- `go vet ./...` fails on the current tree: unkeyed struct literals (`composites`) in `internal/k8s/cache_test.go`, `internal/k8s/resource_test.go`, `util/testing/testing.go`, `tests/acceptance_test.go` and `tests/acceptance_polling_test.go`, and `json` tags on unexported fields (`structtag`) in `util/image/parse.go`. CI doesn't run `go vet`.
 
 ## Dead code
 

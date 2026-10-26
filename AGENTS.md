@@ -32,7 +32,7 @@ Open the file that matches the task. Each one cites its source files, so re-chec
 | `docs/agents/policies.md` | Policies, tag filters, `keel.sh/*` annotations, Helm `keel:` values, poll scheduling |
 | `docs/agents/configuration.md` | Env vars and flags, Helm chart values, HTTP routes and auth, persistence |
 | `docs/agents/extending.md` | Adding a notification sender, webhook trigger, provider or credentials helper |
-| `docs/agents/development.md` | Build, tests, CI, release, chart publishing, OpenSpec workflow, legacy files |
+| `docs/agents/development.md` | Build, tests, CI, release, chart publishing, OpenSpec workflow, upstream sync point, legacy files |
 | `docs/agents/ui.md` | Working in `ui/` |
 | `docs/agents/known-issues.md` | Before changing behavior, or when code, specs and docs disagree |
 | `openspec/specs/<capability>/spec.md` | Normative requirements for one capability |
