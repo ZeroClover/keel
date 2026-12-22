@@ -50,7 +50,7 @@ aarch64:
 arm: build-arm fetch-certs armhf aarch64
 
 test:
-	go install github.com/mfridman/tparse@latest
+	go install github.com/mfridman/tparse@v0.18.0
 	go test -json -v `go list ./... | egrep -v /tests` -cover | tparse -all -smallscreen
 
 build:
