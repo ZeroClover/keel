@@ -39,4 +39,4 @@
 
 ## Workflow follow-up
 
-- 实现完成并通过验证后，按项目流程归档本变更(`/opsx:archive`)。
+- 实现完成并通过验证后，按项目流程归档本变更(`openspec-archive-change`)。

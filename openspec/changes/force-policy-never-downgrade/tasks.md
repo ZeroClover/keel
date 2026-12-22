@@ -25,5 +25,5 @@
 
 ## Workflow follow-up
 
-- Implement, test and document in one commit (`fix(policy): never downgrade with the force policy`), then archive the change with `/opsx:archive` so the three delta specs merge into `openspec/specs/`.
+- Implement, test and document in one commit (`fix(policy): never downgrade with the force policy`), then archive the change with `openspec-archive-change` so the three delta specs merge into `openspec/specs/`.
 - `poll-tags-after-current` builds on the never-downgrade rule defined here; archive this change first.

@@ -38,5 +38,5 @@
 
 ## Workflow follow-up
 
-- Archive the change with `/opsx:archive` after it is implemented and merged. This creates `openspec/specs/credential-redaction/spec.md` and adds the two requirements to `openspec/specs/notifications/spec.md`.
+- Archive the change with `openspec-archive-change` after it is implemented and merged. This creates `openspec/specs/credential-redaction/spec.md` and adds the two requirements to `openspec/specs/notifications/spec.md`.
 - In the archive commit, add `credential-redaction` to the capability list in `docs/agents/development.md` → OpenSpec workflow (line 55), in alphabetical order.

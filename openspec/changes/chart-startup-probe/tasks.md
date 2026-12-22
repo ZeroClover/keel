@@ -31,5 +31,5 @@
 
 ## Workflow follow-up
 
-- 实现完成并通过审查后，归档本变更(`/opsx:archive`),"Chart Startup Probe" 要求会并入 `openspec/specs/helm-chart-config/spec.md`。
+- 实现完成并通过审查后，归档本变更(`openspec-archive-change`),"Chart Startup Probe" 要求会并入 `openspec/specs/helm-chart-config/spec.md`。
 - 归档时，`helm-chart-config` 的 Purpose 仍只描述 Helm 3 provider 读取的 `keel:` 块，不涵盖 `chart/keel` 模板本身;delta 无法修改 Purpose。所以归档后直接编辑 `openspec/specs/helm-chart-config/spec.md` 的 `## Purpose`,改为同时涵盖 chart 模板渲染出的 Keel 部署，例如:"Define the Keel Helm chart (`chart/keel`): what its templates render for the Keel Deployment, and the `keel:` block that the Helm 3 provider reads from release values and maps onto the same policy and tag filter as Kubernetes annotations." 如果 `chart-enable-helm3-provider` 归档时已经这样改过，就跳过。归档后运行 `openspec validate helm-chart-config --type spec` 验证通过(非 strict;该 spec 中已有的 "Legacy Helm Values Handling" 要求超过 500 字符，strict 模式下本来就会失败，不属于本变更)。

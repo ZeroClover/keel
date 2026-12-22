@@ -80,4 +80,4 @@
 
 ## Workflow follow-up
 
-- Implement, test and document in one commit (`feat(poll): opt-in tag listing after the running tag`), after `force-policy-never-downgrade` is archived. Then archive this change with `/opsx:archive` so the three delta specs merge into `openspec/specs/`.
+- Implement, test and document in one commit (`feat(poll): opt-in tag listing after the running tag`), after `force-policy-never-downgrade` is archived. Then archive this change with `openspec-archive-change` so the three delta specs merge into `openspec/specs/`.
